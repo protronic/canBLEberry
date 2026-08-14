@@ -52,10 +52,9 @@ manifest:
     # CANboss liefert die CANopen-Schicht (lib/canopen), die Berry-
     # OD-Bindings (lib/berry_od) und das Master-OD (lib/od). Der
     # CANopenNode-Stack haengt als git-Submodul darin.
-    # TODO: nach Merge des Branches auf main pinnen.
     - name: CANboss
       remote: protronic
-      revision: claude/pic32wm-stm32wba-board-tm3bu4
+      revision: main
       path: canboss
       submodules:
         - path: modules/CANopenNode
