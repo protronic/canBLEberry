@@ -1,0 +1,52 @@
+/* STM32WBA65I-DK1 (WBA6-DK):
+ *
+ * - MCP2518FD (CAN-FD-Controller, hier im Classic-Mode) an SPI1 auf dem
+ *   Arduino-Header: SCK=D13, MISO=D12, MOSI=D11, CS=D10, INT=D2.
+ *   Passt fuer MikroE MCP2518FD Click auf einem Arduino-UNO-Click-Shield
+ *   (dort liegt mikroBUS-INT auf D2) oder einen verdrahteten Breakout.
+ *   Click-Boards takten mit 40 MHz; anderen Quarz in osc-freq eintragen.
+ *
+ * - fwstore: obere 512 KiB des 2-MiB-Flash fuer per BLE hochgeladene
+ *   Firmware-Images (Slots, siehe src/fwstore.c). Die MCUboot-Partitionen
+ *   des Board-DTS entfallen - die App laeuft ohne Bootloader ab 0x0 und
+ *   darf bis 0x180000 wachsen.
+ */
+
+/ {
+	chosen {
+		zephyr,canbus = &mcp2518fd;
+	};
+};
+
+&spi1 {
+	status = "okay";
+	/* NSS (PA12/D10) nicht als Hardware-NSS, sondern als GPIO-CS */
+	pinctrl-0 = <&spi1_sck_pb4 &spi1_miso_pb3 &spi1_mosi_pa15>;
+	pinctrl-names = "default";
+	cs-gpios = <&arduino_header 16 GPIO_ACTIVE_LOW>; /* D10 */
+
+	mcp2518fd: can@0 {
+		compatible = "microchip,mcp251xfd";
+		reg = <0>;
+		spi-max-frequency = <8000000>;
+		osc-freq = <40000000>;
+		int-gpios = <&arduino_header 8 GPIO_ACTIVE_LOW>; /* D2 */
+		bitrate = <250000>;
+	};
+};
+
+&flash0 {
+	/delete-node/ partitions;
+
+	partitions {
+		compatible = "fixed-partitions";
+		#address-cells = <1>;
+		#size-cells = <1>;
+
+		/* 0x000000..0x180000: Applikation (kein Bootloader) */
+		fwstore_partition: partition@180000 {
+			label = "fwstore";
+			reg = <0x00180000 0x00080000>;
+		};
+	};
+};

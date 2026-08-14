@@ -1,0 +1,64 @@
+# canBLEberry west manifest
+#
+# Workspace-Layout (T2-Topologie, dieses Repo ist das Manifest-Repo):
+#
+#   <workspace>/
+#   ├── canbleberry/         <- dieses Repository
+#   ├── canboss/             <- CANboss-Monorepo (lib/canopen, lib/berry_od,
+#   │   └── modules/CANopenNode   lib/od/canboss_master; Submodul via west)
+#   ├── zephyr/              <- Zephyr RTOS (v4.4.x, wie CANboss)
+#   └── modules/
+#       ├── hal/stm32/       <- STM32 HAL + BLE-LinkLayer (Blobs!)
+#       └── lib/berry/       <- Berry-Interpreter
+#
+# Einrichtung:
+#   mkdir canbleberry-ws && cd canbleberry-ws
+#   git clone <url-dieses-repos> canbleberry
+#   west init -l canbleberry
+#   west update
+#   west blobs fetch hal_stm32      # BLE-Controller-Bibliothek STM32WBA
+#
+# Bauen (WBA6-DK):
+#   west build -b stm32wba65i_dk1 canbleberry
+manifest:
+  remotes:
+    - name: zephyrproject-rtos
+      url-base: https://github.com/zephyrproject-rtos
+    - name: berry-lang
+      url-base: https://github.com/berry-lang
+    - name: protronic
+      url-base: https://github.com/protronic
+
+  projects:
+    - name: zephyr
+      remote: zephyrproject-rtos
+      revision: v4.4.2
+      import:
+        # Nur was die STM32WBA-Targets brauchen. mbedtls/tf-psa-crypto:
+        # PSA-Crypto fuer den Bluetooth-Host (unbekannte Namen in der
+        # Allowlist sind harmlos, falls eine Version sie nicht fuehrt).
+        name-allowlist:
+          - cmsis
+          - cmsis_6
+          - hal_stm32
+          - mbedtls
+          - tf-psa-crypto
+
+    - name: berry
+      remote: berry-lang
+      revision: master
+      path: modules/lib/berry
+
+    # CANboss liefert die CANopen-Schicht (lib/canopen), die Berry-
+    # OD-Bindings (lib/berry_od) und das Master-OD (lib/od). Der
+    # CANopenNode-Stack haengt als git-Submodul darin.
+    # TODO: nach Merge des Branches auf main pinnen.
+    - name: CANboss
+      remote: protronic
+      revision: claude/pic32wm-stm32wba-board-tm3bu4
+      path: canboss
+      submodules:
+        - path: modules/CANopenNode
+
+  self:
+    path: canbleberry

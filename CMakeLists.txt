@@ -1,0 +1,129 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# canBLEberry: BLEberrys BLE-NUS-REPL + CANboss' CANopen-Schicht in
+# einer Zephyr-App, dazu Firmware-Store im Flash und SDO-Streaming.
+#
+#   west build -b stm32wba65i_dk1 canbleberry
+#   west build -b nucleo_wba65ri canbleberry
+
+cmake_minimum_required(VERSION 3.20.0)
+find_package(Zephyr REQUIRED HINTS $ENV{ZEPHYR_BASE})
+project(canbleberry LANGUAGES C)
+
+if(NOT DEFINED WEST_TOPDIR)
+  get_filename_component(WEST_TOPDIR ${ZEPHYR_BASE}/.. ABSOLUTE)
+endif()
+
+# --- west-Projekte auffinden (siehe west.yml) ---------------------------------
+
+set(BERRY_DIR ${WEST_TOPDIR}/modules/lib/berry CACHE PATH
+    "Pfad zum Berry-Quellbaum")
+set(CANBOSS_DIR ${WEST_TOPDIR}/canboss CACHE PATH
+    "Pfad zum CANboss-Monorepo")
+set(CANOPEN_DIR ${CANBOSS_DIR}/modules/CANopenNode)
+
+if(NOT EXISTS ${BERRY_DIR}/src/berry.h)
+  message(FATAL_ERROR
+    "Berry nicht gefunden (${BERRY_DIR}). Erst 'west update' laufen "
+    "lassen oder BERRY_DIR setzen.")
+endif()
+if(NOT EXISTS ${CANOPEN_DIR}/CANopen.h)
+  message(FATAL_ERROR
+    "CANopenNode nicht gefunden (${CANOPEN_DIR}). Erst 'west update' "
+    "laufen lassen (holt CANboss inkl. Submodul) oder CANBOSS_DIR setzen.")
+endif()
+
+set(CBLIB ${CANBOSS_DIR}/lib)
+set(BERRY_CONF_DIR ${CMAKE_CURRENT_SOURCE_DIR}/berry_conf)
+set(BERRY_GENERATE_DIR ${BERRY_DIR}/generate)
+
+file(GLOB BERRY_SOURCES ${BERRY_DIR}/src/*.c)
+file(GLOB BERRY_HEADERS ${BERRY_DIR}/src/*.h)
+
+# --- Berry-Codegenerierung (coc), Muster aus BLEberry --------------------------
+
+add_custom_command(
+  OUTPUT ${BERRY_GENERATE_DIR}/be_const_strtab.h
+  COMMAND ${CMAKE_COMMAND} -E make_directory ${BERRY_GENERATE_DIR}
+  COMMAND ${PYTHON_EXECUTABLE} ${BERRY_DIR}/tools/coc/coc
+          -o ${BERRY_GENERATE_DIR}
+          ${BERRY_DIR}/src
+          ${CMAKE_CURRENT_SOURCE_DIR}/src
+          -c ${BERRY_CONF_DIR}/berry_conf.h
+  DEPENDS ${BERRY_SOURCES} ${BERRY_HEADERS} ${BERRY_CONF_DIR}/berry_conf.h
+  COMMENT "Berry: generating precompiled objects (coc)"
+)
+add_custom_target(berry_coc DEPENDS ${BERRY_GENERATE_DIR}/be_const_strtab.h)
+
+# --- Firmware-Git-Hash (bei jedem Build aktualisiert) --------------------------
+
+set(CANBLEBERRY_GIT_H ${CMAKE_BINARY_DIR}/canbleberry_git.h)
+add_custom_target(canbleberry_git_hash
+  COMMAND ${CMAKE_COMMAND}
+          -DSOURCE_DIR=${CMAKE_CURRENT_SOURCE_DIR}
+          -DOUT=${CANBLEBERRY_GIT_H}
+          -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/git_hash.cmake
+  BYPRODUCTS ${CANBLEBERRY_GIT_H}
+  COMMENT "Updating canbleberry_git.h"
+)
+
+# --- Applikation ---------------------------------------------------------------
+
+target_sources(app PRIVATE
+  ${BERRY_SOURCES}
+  # BLE-Terminal + Berry-REPL (Basis: BLEberry)
+  src/main.c
+  src/nus_io.c
+  src/berry_repl.c
+  src/berry_io.c
+  src/bb_runtime.c
+  src/berry_port.c
+  src/be_modtab.c
+  # CANopen-Anbindung + Firmware-Funktionen
+  src/can_node.c
+  src/fwstore.c
+  src/fwxfer.c
+  src/fwsend.c
+  src/fw_berry.c
+  # gemeinsame CANopen-Schicht aus CANboss (lib/canopen)
+  ${CBLIB}/canopen/can_if.c
+  ${CBLIB}/canopen/can_zephyr.c
+  ${CBLIB}/canopen/osal_zephyr.c
+  ${CBLIB}/canopen/co_node.c
+  ${CBLIB}/canopen/port/CO_driver.c
+  # Berry-OD-Bindings (od_read/od_write/...)
+  ${CBLIB}/berry_od/canboss_berry.c
+  # Master-OD (Node 127, eingecheckt generiert aus eds/canboss_master.eds)
+  ${CBLIB}/od/canboss_master/canboss_master.c
+  # CANopenNode-Stack (Submodul in CANboss, protronic-Fork); Konfiguration
+  # via CO_DRIVER_CUSTOM -> src/CO_driver_custom.h (SDO-Block-Transfer an)
+  ${CANOPEN_DIR}/CANopen.c
+  ${CANOPEN_DIR}/301/CO_ODinterface.c
+  ${CANOPEN_DIR}/301/CO_NMT_Heartbeat.c
+  ${CANOPEN_DIR}/301/CO_HBconsumer.c
+  ${CANOPEN_DIR}/301/CO_Emergency.c
+  ${CANOPEN_DIR}/301/CO_SDOserver.c
+  ${CANOPEN_DIR}/301/CO_SDOclient.c
+  ${CANOPEN_DIR}/301/CO_PDO.c
+  ${CANOPEN_DIR}/301/CO_SYNC.c
+  ${CANOPEN_DIR}/301/CO_TIME.c
+  ${CANOPEN_DIR}/301/CO_fifo.c
+  ${CANOPEN_DIR}/301/crc16-ccitt.c
+)
+
+target_include_directories(app PRIVATE
+  src
+  ${BERRY_DIR}/src
+  ${BERRY_CONF_DIR}
+  ${CMAKE_BINARY_DIR}
+  ${CBLIB}/canopen
+  ${CBLIB}/canopen/port
+  ${CBLIB}/berry_od
+  ${CBLIB}/od/canboss_master
+  ${CANOPEN_DIR}
+)
+
+# CO_driver_target.h zieht dann src/CO_driver_custom.h (Block-Transfer)
+target_compile_definitions(app PRIVATE CO_DRIVER_CUSTOM)
+
+add_dependencies(app berry_coc canbleberry_git_hash)

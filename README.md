@@ -1,0 +1,149 @@
+# canBLEberry
+
+**BLEberry + CANboss in einer Firmware**: eine Berry-REPL über BLE
+(Nordic UART Service) kombiniert mit einem CANopen-Knoten
+(CANopenNode via CANboss' `lib/canopen`) — plus **Firmware-Store**:
+Firmware-Dateien werden per **Web-Bluetooth aus dem Browser** in den
+Flash des STM32WBA6 geladen (512-KiB-Partition) und von dort
+**streamend per SDO-Block-Download** ins CANopen-Netz eingespielt
+(CiA-302-Programm-Download, Default `0x1F50:1`).
+
+```
+Browser (webapp/index.html)
+   │  Web-BLE: fwxfer-GATT-Service (Chunks + Kommandos)
+   ▼
+STM32WBA65I-DK1  ──[interner Flash: fwstore, 2 Slots à ~256 KiB]
+   │   canBLEberry: BLE-REPL (Berry) + CANopenNode (Master, Node 127)
+   │  SPI (Arduino-Header) → MCP2518FD (Classic-CAN-Betrieb)
+   ▼
+CANopen-Netz ── SDO-Block-Download → Bootloader des Zielknotens (0x1F50:1)
+```
+
+## Hardware
+
+| Rolle | Teil |
+|---|---|
+| MCU/BLE | **STM32WBA65I-DK1** (`stm32wba65i_dk1`) oder Nucleo-WBA65RI (`nucleo_wba65ri`) |
+| CAN-Controller | **MCP2518FD** an SPI, z. B. MikroE *MCP2518FD Click* (40-MHz-Quarz) auf einem Arduino-UNO-Click-Shield, oder Breakout verdrahtet |
+
+Pinbelegung (beide Boards, Arduino-Header): `D13` SCK · `D12` MISO ·
+`D11` MOSI · `D10` CS · `D2` INT. 3,3-V-Versorgung; CAN-Bus wie üblich
+mit 2×120 Ω terminieren. Anderen Quarz als 40 MHz im Overlay unter
+`osc-freq` eintragen.
+
+Das On-Chip-CAN wäre beim STM32WBA nicht vorhanden — genau deshalb der
+SPI-Controller. Für das PIC32-BZ6-Curiosity-Board (BLE + mikroBUS,
+Microchip-Zephyr-Fork) ist derselbe Aufbau als Phase 2 vorgesehen:
+MCP2518FD Click in mikroBUS-Sockel 1 (`sercom4`), eigenes Overlay,
+eigenes west-Manifest gegen `Zephyr4Microchip/zephyr`.
+
+## Workspace & Build
+
+```sh
+mkdir canbleberry-ws && cd canbleberry-ws
+git clone <url> canbleberry
+west init -l canbleberry
+west update                  # holt zephyr v4.4.2, hal_stm32, berry, CANboss (+CANopenNode-Submodul)
+west zephyr-export
+pip install -r zephyr/scripts/requirements-base.txt
+west blobs fetch hal_stm32   # BLE-LinkLayer fuer STM32WBA
+
+west build -b stm32wba65i_dk1 canbleberry
+west flash                   # braucht STM32CubeProgrammer
+```
+
+Die App läuft ohne Bootloader ab `0x0`; die obersten 512 KiB des
+2-MiB-Flash sind die `fwstore`-Partition (Overlay).
+
+## Benutzung
+
+### REPL (NUS-Terminal, z. B. nRF Toolbox → UART)
+
+Das Board advertised als **`canBLEberry`**. Zusätzlich zu den
+BLEberry-Funktionen (`led()`, `millis()`, `pinmode()` …) gibt es:
+
+```berry
+od_nodes()                       # bekannte Knoten
+od_read(16, 0x1017, 0)           # SDO lesen
+od_write(16, 0x2101, 0, 300, 2)  # SDO schreiben
+fw_list()                        # Firmware-Slots anzeigen
+fw_send(0, 16)                   # Slot 0 -> Node 16 (0x1F50:1)
+fw_send(0, 16, 0x1F50, 1)        # dito, Index/Sub explizit
+fw_erase(0)
+```
+
+`help()` zeigt die komplette Übersicht.
+
+### Webapp (Web-Bluetooth)
+
+`webapp/index.html` über HTTPS oder `http://localhost` öffnen
+(Web-BLE-Anforderung; lokal z. B. `python3 -m http.server` im
+`webapp/`-Ordner, dann Chrome/Edge):
+
+1. **Verbinden** → Gerät `canBLEberry` wählen.
+2. Datei wählen, Slot wählen → **Hochladen** (Fortschritt + CRC32-
+   Verifikation auf dem Gerät; halbe Uploads werden nie gültig).
+3. In der Slot-Tabelle **→ Node**: Image per SDO-Streaming an den
+   Zielknoten (Node-ID/Index/Sub einstellbar, Fortschritt live).
+
+### fwxfer-GATT-Protokoll
+
+Service `6f572a01-4f9e-4d8c-a9d1-c9f0be6ac000`,
+Control-Char `…2a02…` (Write + Notify, ASCII), Data-Char `…2a03…`
+(Write Without Response, rohe Chunks).
+
+| Kommando | Antwort(en) |
+|---|---|
+| `INFO` | `INFO <slots> <slotcap> <ackwin>` |
+| `LIST` | je Slot `SLOT <i> <size> <crc32> <name>` bzw. `SLOT <i> -`, dann `OK LIST` |
+| `BEGIN <slot> <size> [name]` | `OK BEGIN …`; danach Chunks auf Data-Char, Gerät sendet `ACK <total>` je 4 KiB |
+| `END <crc32hex>` | `OK END <crc32>` oder `ERR crc …` |
+| `ABORT` | `OK ABORT` |
+| `ERASE <slot>` | `OK ERASE <slot>` |
+| `SEND <slot> <node> [idx] [sub]` | `PROG <sent> <total>` …, dann `OK SEND` / `ERR send …` |
+
+## Wie das Streaming funktioniert
+
+- Der SDO-Client von CANopenNode läuft mit **Block-Transfer**
+  (`CO_CONFIG_SDO_CLI_BLOCK`, aktiviert über `src/CO_driver_custom.h`;
+  die nötigen `#ifndef`-Guards liegen in CANboss'
+  `lib/canopen/port/CO_driver_target.h`).
+- `cb_co_sdo_write_stream()` (neu in CANboss `lib/canopen/co_node.c`)
+  füttert den Transfer häppchenweise per Callback aus der
+  `fwstore`-Partition — es liegt also nie das ganze Image im RAM.
+- Grobe Richtwerte: 256 KiB @ 500 kbit/s ≈ 15–30 s, @ 250 kbit/s ≈
+  30–60 s (Block-Transfer; segmentiert wäre ~5–8× langsamer).
+- Die Gegenstelle braucht einen CANopen-Bootloader, der `0x1F50:1`
+  (Program data) als Download akzeptiert. Die Sequenz drumherum
+  (`0x1F51` Program control: stop/clear/start) lässt sich per REPL
+  scripten, z. B.:
+
+  ```berry
+  od_write(16, 0x1F51, 1, 0, 1)   # Program stop
+  od_write(16, 0x1F51, 1, 3, 1)   # Program clear
+  fw_send(0, 16)                  # Image streamen
+  od_write(16, 0x1F51, 1, 1, 1)   # Program start
+  ```
+
+## Offene Punkte / zu verifizieren
+
+- [ ] **Erstbuild gegen Zephyr v4.4.2** (BLEberry lief bisher auf
+  Zephyr `main`; NUS-API und Board sind in v4.4.2 identisch vorhanden,
+  PSA/mbedtls-Details können abweichen). Alternativ Manifest auf
+  neueren Zephyr pinnen.
+- [ ] **Flash-Schreiben während aktiver BLE-Verbindung** auf STM32WBA
+  (Arbitrierung LinkLayer ↔ Flash-Controller) unter Last testen;
+  ggf. Connection-Intervall/Supervision-Timeout anpassen.
+- [ ] MCP2518FD-Click/Shield-Pinout gegen Overlay prüfen (INT auf D2).
+- [ ] Web-BLE-Durchsatz: realistisch ~5–20 KiB/s; 256 KiB ≈ 15–60 s.
+- [ ] Phase 2: Overlay + `west-mchp.yml` für `pic32wm_bz6204_curiosity`
+  (Microchip-Fork `mchp_pic32cxbz_v420`, MCP2518FD an `sercom4`,
+  mikroBUS-Sockel 1), bis Microchip On-Chip-CAN-FD nachliefert.
+
+## Verwandte Repos
+
+- [BLEberry](https://github.com/protronic/BLEberry) — Ursprung von
+  REPL/NUS-Terminal (`src/nus_io.c`, `berry_*`, `bb_runtime.c`)
+- [CANboss](https://github.com/protronic/CANboss) — CANopen-Schicht,
+  Berry-OD-Bindings, Master-OD; für canBLEberry erweitert um
+  `cb_co_sdo_write_stream()` und `canboss_berry_register()`

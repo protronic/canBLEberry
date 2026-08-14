@@ -1,0 +1,359 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>canBLEberry Firmware-Upload</title>
+<style>
+  :root {
+    --bg: #f5f6f8; --fg: #1c2128; --card: #ffffff; --line: #d6dae0;
+    --accent: #2563eb; --ok: #15803d; --err: #b91c1c; --mut: #6b7280;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #14181d; --fg: #e3e7ec; --card: #1d232b; --line: #333b45;
+      --accent: #60a5fa; --ok: #4ade80; --err: #f87171; --mut: #9aa4b1;
+    }
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; padding: 1.2rem; background: var(--bg); color: var(--fg);
+    font: 15px/1.45 system-ui, sans-serif; max-width: 720px;
+    margin-inline: auto;
+  }
+  h1 { font-size: 1.25rem; margin: 0 0 1rem; }
+  h1 small { color: var(--mut); font-weight: normal; }
+  .card {
+    background: var(--card); border: 1px solid var(--line);
+    border-radius: 10px; padding: 1rem; margin-bottom: 1rem;
+  }
+  .card h2 { font-size: 1rem; margin: 0 0 .7rem; }
+  button {
+    background: var(--accent); color: #fff; border: 0; border-radius: 7px;
+    padding: .45rem .9rem; font: inherit; cursor: pointer;
+  }
+  button:disabled { opacity: .45; cursor: default; }
+  button.sec { background: transparent; color: var(--accent);
+    border: 1px solid var(--accent); }
+  input, select {
+    font: inherit; padding: .35rem .5rem; border: 1px solid var(--line);
+    border-radius: 7px; background: var(--bg); color: var(--fg);
+  }
+  input[type=number] { width: 5.5rem; }
+  .row { display: flex; flex-wrap: wrap; gap: .5rem; align-items: center; }
+  .row + .row { margin-top: .6rem; }
+  progress { width: 100%; height: .8rem; accent-color: var(--accent); }
+  table { width: 100%; border-collapse: collapse; }
+  td, th { padding: .35rem .4rem; border-bottom: 1px solid var(--line);
+    text-align: left; font-size: .92em; }
+  th { color: var(--mut); font-weight: 600; }
+  #log {
+    background: var(--bg); border: 1px solid var(--line); border-radius: 7px;
+    padding: .6rem; height: 11rem; overflow-y: auto;
+    font: 12.5px/1.5 ui-monospace, monospace; white-space: pre-wrap;
+  }
+  .ok  { color: var(--ok); }
+  .err { color: var(--err); }
+  .mut { color: var(--mut); }
+  #state { font-weight: 600; }
+</style>
+</head>
+<body>
+
+<h1>canBLEberry <small>— Firmware über Web-BLE in den WBA6-Flash, von dort per SDO ins CANopen-Netz</small></h1>
+
+<div class="card">
+  <div class="row">
+    <button id="btnConnect">Verbinden</button>
+    <button id="btnDisconnect" class="sec" disabled>Trennen</button>
+    <span id="state" class="mut">getrennt</span>
+  </div>
+</div>
+
+<div class="card">
+  <h2>1 · Firmware-Datei in den Geräte-Flash laden</h2>
+  <div class="row">
+    <input type="file" id="file">
+  </div>
+  <div class="row">
+    <label>Slot <select id="upSlot"></select></label>
+    <label>Name <input type="text" id="upName" maxlength="43" placeholder="(Dateiname)" size="18"></label>
+    <button id="btnUpload" disabled>Hochladen</button>
+  </div>
+  <div class="row"><progress id="upProg" value="0" max="1"></progress></div>
+  <div class="row"><span id="upStatus" class="mut"></span></div>
+</div>
+
+<div class="card">
+  <h2>2 · Gespeicherte Images → CANopen-Knoten flashen</h2>
+  <table id="slots"><thead>
+    <tr><th>Slot</th><th>Größe</th><th>CRC32</th><th>Name</th><th></th></tr>
+  </thead><tbody></tbody></table>
+  <div class="row" style="margin-top:.7rem">
+    <label>Node-ID <input type="number" id="nodeId" min="1" max="127" value="16"></label>
+    <label>Index <input type="text" id="sdoIdx" value="0x1F50" size="7"></label>
+    <label>Sub <input type="number" id="sdoSub" min="0" max="255" value="1"></label>
+    <button id="btnRefresh" class="sec" disabled>Slots aktualisieren</button>
+  </div>
+  <div class="row"><progress id="sendProg" value="0" max="1"></progress></div>
+  <div class="row"><span id="sendStatus" class="mut"></span></div>
+</div>
+
+<div class="card">
+  <h2>Protokoll</h2>
+  <div id="log"></div>
+</div>
+
+<script>
+'use strict';
+
+/* UUIDs des fwxfer-Service (src/fwxfer.c) */
+const SVC  = '6f572a01-4f9e-4d8c-a9d1-c9f0be6ac000';
+const CTRL = '6f572a02-4f9e-4d8c-a9d1-c9f0be6ac000';
+const DATA = '6f572a03-4f9e-4d8c-a9d1-c9f0be6ac000';
+
+const $ = id => document.getElementById(id);
+const enc = new TextEncoder(), dec = new TextDecoder();
+
+let device = null, ctrl = null, data = null;
+let slotCount = 2, slotCap = 261568, ackWin = 4096;
+let lastAck = 0, chunkSize = 244;
+let pendingWaiters = []; /* {match, resolve, reject} fuer Antwort-Notifications */
+
+/* ---------- Log ---------- */
+function log(msg, cls) {
+  const el = document.createElement('div');
+  if (cls) el.className = cls;
+  el.textContent = msg;
+  $('log').appendChild(el);
+  $('log').scrollTop = $('log').scrollHeight;
+}
+
+/* ---------- CRC32 (IEEE, wie zlib / Zephyr crc32_ieee) ---------- */
+const crcTable = (() => {
+  const t = new Uint32Array(256);
+  for (let n = 0; n < 256; n++) {
+    let c = n;
+    for (let k = 0; k < 8; k++) c = (c & 1) ? 0xEDB88320 ^ (c >>> 1) : c >>> 1;
+    t[n] = c >>> 0;
+  }
+  return t;
+})();
+function crc32(buf) {
+  let c = 0xFFFFFFFF;
+  for (let i = 0; i < buf.length; i++) c = crcTable[(c ^ buf[i]) & 0xFF] ^ (c >>> 8);
+  return (c ^ 0xFFFFFFFF) >>> 0;
+}
+
+/* ---------- Notifications ---------- */
+function onNotify(ev) {
+  const line = dec.decode(ev.target.value).trim();
+
+  if (line.startsWith('ACK ')) {
+    lastAck = parseInt(line.slice(4), 10);
+  } else if (line.startsWith('PROG ')) {
+    const [sent, total] = line.slice(5).split(' ').map(Number);
+    $('sendProg').value = total ? sent / total : 0;
+    $('sendStatus').textContent = `überträgt … ${sent} / ${total} Bytes`;
+  } else {
+    log('← ' + line, line.startsWith('ERR') ? 'err' :
+                     line.startsWith('OK') ? 'ok' : undefined);
+  }
+
+  pendingWaiters = pendingWaiters.filter(w => {
+    if (w.match(line)) {
+      line.startsWith('ERR') ? w.reject(new Error(line)) : w.resolve(line);
+      return false;
+    }
+    return true;
+  });
+}
+
+/* Auf eine Antwort-Notification warten, die match() erfuellt */
+function waitFor(match, timeoutMs) {
+  return new Promise((resolve, reject) => {
+    const w = { match: l => match(l) || l.startsWith('ERR'), resolve, reject };
+    pendingWaiters.push(w);
+    setTimeout(() => {
+      pendingWaiters = pendingWaiters.filter(x => x !== w);
+      reject(new Error('Timeout: keine Antwort vom Gerät'));
+    }, timeoutMs || 10000);
+  });
+}
+
+async function cmd(text, matchPrefix, timeoutMs) {
+  log('→ ' + text);
+  const p = waitFor(l => l.startsWith(matchPrefix), timeoutMs);
+  await ctrl.writeValue(enc.encode(text));
+  return p;
+}
+
+/* ---------- Verbindung ---------- */
+async function connect() {
+  device = await navigator.bluetooth.requestDevice({
+    filters: [{ namePrefix: 'canBLEberry' }],
+    optionalServices: [SVC],
+  });
+  device.addEventListener('gattserverdisconnected', onDisconnected);
+
+  const gatt = await device.gatt.connect();
+  const svc = await gatt.getPrimaryService(SVC);
+  ctrl = await svc.getCharacteristic(CTRL);
+  data = await svc.getCharacteristic(DATA);
+
+  await ctrl.startNotifications();
+  ctrl.addEventListener('characteristicvaluechanged', onNotify);
+
+  $('state').textContent = 'verbunden: ' + (device.name || '?');
+  $('state').className = 'ok';
+  setConnected(true);
+  log('verbunden', 'ok');
+
+  const info = await cmd('INFO', 'INFO ');
+  [slotCount, slotCap, ackWin] = info.split(' ').slice(1).map(Number);
+  $('upSlot').innerHTML = Array.from({ length: slotCount },
+    (_, i) => `<option value="${i}">${i}</option>`).join('');
+  await refreshSlots();
+}
+
+function onDisconnected() {
+  setConnected(false);
+  $('state').textContent = 'getrennt';
+  $('state').className = 'mut';
+  log('Verbindung getrennt', 'err');
+  pendingWaiters.forEach(w => w.reject(new Error('getrennt')));
+  pendingWaiters = [];
+}
+
+function setConnected(on) {
+  $('btnConnect').disabled = on;
+  $('btnDisconnect').disabled = !on;
+  $('btnUpload').disabled = !on;
+  $('btnRefresh').disabled = !on;
+}
+
+/* ---------- Slots ---------- */
+async function refreshSlots() {
+  const tbody = $('slots').querySelector('tbody');
+  tbody.innerHTML = '';
+
+  /* SLOT-Zeilen bis zum OK LIST einsammeln */
+  const slotLines = [];
+  const slotWaiter = { match: l => { if (l.startsWith('SLOT ')) slotLines.push(l); return false; },
+                       resolve: () => {}, reject: () => {} };
+  pendingWaiters.push(slotWaiter);
+
+  const done = waitFor(l => l === 'OK LIST');
+  await ctrl.writeValue(enc.encode('LIST'));
+  await done;
+  pendingWaiters = pendingWaiters.filter(x => x !== slotWaiter);
+
+  for (const l of slotLines) {
+    const m = l.match(/^SLOT (\d+) (?:-|(\d+) ([0-9a-fA-F]{8}) ?(.*))$/);
+    if (!m) continue;
+    const tr = document.createElement('tr');
+    if (m[2] === undefined) {
+      tr.innerHTML = `<td>${m[1]}</td><td class="mut" colspan="3">leer</td><td></td>`;
+    } else {
+      tr.innerHTML = `<td>${m[1]}</td><td>${(+m[2]).toLocaleString('de-DE')} B</td>` +
+                     `<td><code>${m[3]}</code></td><td>${m[4] || ''}</td>` +
+                     `<td><button class="sec" data-send="${m[1]}">→ Node</button> ` +
+                     `<button class="sec" data-erase="${m[1]}">löschen</button></td>`;
+    }
+    tbody.appendChild(tr);
+  }
+}
+
+$('slots').addEventListener('click', async ev => {
+  const b = ev.target.closest('button');
+  if (!b) return;
+  try {
+    if (b.dataset.erase !== undefined) {
+      await cmd(`ERASE ${b.dataset.erase}`, 'OK ERASE');
+      await refreshSlots();
+    } else if (b.dataset.send !== undefined) {
+      await sendToNode(+b.dataset.send);
+    }
+  } catch (e) { log(e.message, 'err'); }
+});
+
+/* ---------- Upload ---------- */
+$('btnUpload').addEventListener('click', async () => {
+  const f = $('file').files[0];
+  if (!f) { log('keine Datei gewählt', 'err'); return; }
+  if (f.size > slotCap) {
+    log(`Datei zu groß (${f.size} B, Slot fasst ${slotCap} B)`, 'err');
+    return;
+  }
+  const slot = +$('upSlot').value;
+  const name = ($('upName').value.trim() || f.name).slice(0, 43).replace(/\s+/g, '_');
+  const buf = new Uint8Array(await f.arrayBuffer());
+  const crc = crc32(buf);
+
+  $('btnUpload').disabled = true;
+  try {
+    lastAck = 0;
+    await cmd(`BEGIN ${slot} ${buf.length} ${name}`, 'OK BEGIN');
+
+    const t0 = performance.now();
+    let sent = 0;
+    while (sent < buf.length) {
+      /* Flusskontrolle: hoechstens 2 ACK-Fenster unbestaetigt */
+      while (sent - lastAck > 2 * ackWin) {
+        await new Promise(r => setTimeout(r, 15));
+      }
+      const chunk = buf.subarray(sent, sent + chunkSize);
+      try {
+        await data.writeValueWithoutResponse(chunk);
+      } catch (e) {
+        if (chunkSize > 20) { chunkSize = 20; continue; } /* MTU-Fallback */
+        throw e;
+      }
+      sent += chunk.length;
+      $('upProg').value = sent / buf.length;
+      $('upStatus').textContent =
+        `${sent} / ${buf.length} Bytes · ${(sent / 1024 / ((performance.now() - t0) / 1000)).toFixed(1)} KiB/s`;
+    }
+
+    const crcHex = crc.toString(16).padStart(8, '0');
+    await cmd(`END ${crcHex}`, 'OK END', 30000);
+    $('upStatus').textContent = `fertig – CRC ${crcHex} bestätigt`;
+    log(`Upload ok: ${name}, ${buf.length} Bytes, CRC ${crcHex}`, 'ok');
+    await refreshSlots();
+  } catch (e) {
+    log('Upload fehlgeschlagen: ' + e.message, 'err');
+    try { await cmd('ABORT', 'OK ABORT'); } catch (_) {}
+    $('upStatus').textContent = 'abgebrochen';
+  } finally {
+    $('btnUpload').disabled = false;
+  }
+});
+
+/* ---------- SEND (SDO-Streaming ins CANopen-Netz) ---------- */
+async function sendToNode(slot) {
+  const node = +$('nodeId').value;
+  const idx = $('sdoIdx').value.trim();
+  const sub = +$('sdoSub').value;
+
+  $('sendProg').value = 0;
+  $('sendStatus').textContent = `Slot ${slot} → Node ${node} (SDO ${idx}:${sub}) …`;
+  /* Block-Download 256 KiB @ 250 kbit/s braucht grob 30-60 s */
+  await cmd(`SEND ${slot} ${node} ${idx} ${sub}`, 'OK SEND', 600000);
+  $('sendProg').value = 1;
+  $('sendStatus').textContent = 'übertragen ✓';
+}
+
+/* ---------- Buttons ---------- */
+$('btnConnect').addEventListener('click', () =>
+  connect().catch(e => log(e.message, 'err')));
+$('btnDisconnect').addEventListener('click', () => device?.gatt.disconnect());
+$('btnRefresh').addEventListener('click', () =>
+  refreshSlots().catch(e => log(e.message, 'err')));
+
+if (!('bluetooth' in navigator)) {
+  log('Web Bluetooth wird von diesem Browser nicht unterstützt ' +
+      '(Chrome/Edge über HTTPS oder http://localhost verwenden).', 'err');
+}
+</script>
+</body>
+</html>

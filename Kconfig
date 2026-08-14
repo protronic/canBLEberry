@@ -1,0 +1,97 @@
+# SPDX-License-Identifier: Apache-2.0
+
+menu "canBLEberry - BLE-REPL + CANopen + Firmware-Store"
+
+# --- CANopen ----------------------------------------------------------------
+
+config CANBLEBERRY_NODE_ID
+	int "Eigene CANopen-Node-ID"
+	range 1 127
+	default 127
+	help
+	  Node-ID dieses Geraets (canboss_master-OD, Default wie der
+	  CANboss-Monitor: 127).
+
+config CANBLEBERRY_CAN_BITRATE
+	int "CAN-Bitrate in bit/s (0 = Devicetree-Wert)"
+	default 0
+	help
+	  0 uebernimmt die bitrate-Property des CAN-Controllers aus dem
+	  Devicetree (Overlay: 250 kbit/s). Ein Wert > 0 uebersteuert sie
+	  zur Laufzeit via can_set_timing().
+
+# --- Firmware-Store ----------------------------------------------------------
+
+config CANBLEBERRY_FWSTORE_SLOTS
+	int "Anzahl Firmware-Slots in der fwstore-Partition"
+	range 1 8
+	default 2
+	help
+	  Die fwstore-Flash-Partition (Overlay: 512 KiB) wird gleichmaessig
+	  in Slots geteilt; bei 2 Slots also je 256 KiB (abzueglich
+	  64-Byte-Header).
+
+config CANBLEBERRY_FW_INDEX
+	hex "SDO-Index fuer den Firmware-Download zum Zielknoten"
+	default 0x1F50
+	help
+	  CiA-302-Programm-Download: 0x1F50 (Program data). Der SEND-Befehl
+	  und fw_send() koennen den Index pro Aufruf uebersteuern.
+
+config CANBLEBERRY_FW_SUBINDEX
+	int "SDO-Subindex fuer den Firmware-Download"
+	default 1
+
+config CANBLEBERRY_FW_SDO_TIMEOUT_MS
+	int "SDO-Timeout je Serverantwort beim Firmware-Streaming in ms"
+	default 2000
+	help
+	  Bootloader brauchen fuer Flash-Loeschen/Schreiben teils deutlich
+	  laenger als die 500 ms der normalen Parameterzugriffe.
+
+config CANBLEBERRY_FWXFER_ACK_BYTES
+	int "BLE-Upload: ACK-Fenster in Bytes"
+	default 4096
+	help
+	  Nach je so vielen empfangenen Datenbytes schickt das Geraet eine
+	  "ACK <total>"-Notification; die Webapp wartet darauf
+	  (Flusskontrolle ueber Write-Without-Response hinweg).
+
+config CANBLEBERRY_FWXFER_RINGBUF_SIZE
+	int "BLE-Upload: Ringpuffer zwischen BT-RX und Flash-Writer in Bytes"
+	default 16384
+
+# --- REPL (aus BLEberry uebernommen) -----------------------------------------
+
+config CANBLEBERRY_ECHO
+	bool "Empfangene Zeichen ueber NUS zurueckspiegeln"
+	help
+	  Fuer rohe Zeichenterminals; die ueblichen NUS-Apps zeigen
+	  gesendete Zeilen selbst an, daher default aus.
+
+config CANBLEBERRY_LINE_MAX
+	int "Maximale REPL-Zeilenlaenge"
+	default 256
+
+config CANBLEBERRY_RX_RINGBUF_SIZE
+	int "NUS-Empfangsringpuffer in Bytes"
+	default 1024
+
+config CANBLEBERRY_TX_BUF_SIZE
+	int "NUS-Sendepuffer (Koaleszierung) in Bytes"
+	default 244
+
+config CANBLEBERRY_REPL_STACK_SIZE
+	int "Stackgroesse des Berry-REPL-Threads"
+	default 12288
+	help
+	  Der Berry-Compiler parst rekursiv; der REPL-Thread braucht einen
+	  grosszuegigen Stack.
+
+config CANBLEBERRY_TICK_MS
+	int "Scheduler-Tick fuer sps.every()-Tasks in ms"
+	default 10
+
+endmenu
+
+source "Kconfig.zephyr"
