@@ -11,15 +11,33 @@
 
 #include "berry.h"
 #include "nus_io.h"
+#include "jsonapi.h"
+
+/* Zwei VMs, eine be_writebuffer(): die NUS-REPL-VM laeuft im
+ * REPL-Thread, die jsonapi-VM ({"repl": ...}) im jsonapi-Worker.
+ * Ausgaben werden anhand des laufenden Threads zugestellt. */
+extern const k_tid_t jsonapi_worker; /* K_THREAD_DEFINE in jsonapi_ble.c */
 
 BERRY_API void be_writebuffer(const char *buffer, size_t length)
 {
+	if (k_current_get() == jsonapi_worker) {
+		jsonapi_repl_out(buffer, length);
+		return;
+	}
 	printk("%.*s", (int)length, buffer);
 	nus_io_write(buffer, length);
 }
 
 BERRY_API char *be_readstring(char *buffer, size_t size)
 {
+	/* input() gibt es nur auf dem NUS-Terminal; im jsonapi-Kontext
+	 * sofort eine Leerzeile liefern statt zu blockieren. */
+	if (k_current_get() == jsonapi_worker) {
+		buffer[0] = '\n';
+		buffer[1] = '\0';
+		return buffer;
+	}
+
 	/* fgets-like semantics for Berry's input(): return the line
 	 * with a trailing newline appended. */
 	nus_io_flush();

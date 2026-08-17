@@ -16,6 +16,7 @@
 #include "fwstore.h"
 #include "fwxfer.h"
 #include "jsonapi_ble.h"
+#include "repl_jsonapi.h"
 
 LOG_MODULE_REGISTER(canbleberry, CONFIG_LOG_DEFAULT_LEVEL);
 
@@ -128,6 +129,9 @@ int main(void)
 
 	/* CAN zuerst: laeuft auch ohne BLE-Verbindung als CANopen-Knoten */
 	(void)can_node_start();
+
+	/* {"repl": ...} im JSON-Interface (zweite Berry-VM) */
+	repl_jsonapi_init();
 
 	err = bt_nus_cb_register(&nus_listener, NULL);
 	if (err) {

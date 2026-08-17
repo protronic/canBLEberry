@@ -88,6 +88,7 @@ target_sources(app PRIVATE
   # JSON-Interface ueber BLE (eigene UUIDs, getrennt von der NUS-REPL)
   src/jsonapi_ble.c
   src/fwstore_jsonapi.c
+  src/repl_jsonapi.c
   ${CBLIB}/jsonapi/jsonapi.c
   ${CBLIB}/jsonapi/jsonapi_json.c
   # gemeinsame CANopen-Schicht aus CANboss (lib/canopen)

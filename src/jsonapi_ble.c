@@ -148,7 +148,9 @@ japi_worker(void *p1, void *p2, void *p3)
 	}
 }
 
-K_THREAD_DEFINE(jsonapi_worker, 4096, japi_worker, NULL, NULL, NULL,
+/* 12 KiB Stack: {"repl": ...} laesst den rekursiven Berry-Compiler in
+ * diesem Thread laufen (wie CANBLEBERRY_REPL_STACK_SIZE der NUS-REPL) */
+K_THREAD_DEFINE(jsonapi_worker, 12288, japi_worker, NULL, NULL, NULL,
 		K_PRIO_PREEMPT(9), 0, 0);
 
 int

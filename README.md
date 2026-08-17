@@ -108,7 +108,14 @@ CiA-309-3-Kommandos und PDO-Monitoring:
 ```json
 {"gtwa": ["0 preop", "[1] 16 r 0x1017 0 u16", "0 start"]}
 {"mon": {"add": ["0x181"], "rate": 100}}   → {"pdo": {"cob":385,"d":"…","t":…}}
+{"repl": "od_read(16, 0x1017, 0)"}         → {"repl": ["1000"]}, {"repl": {"ok": true}}
 ```
+
+`{"repl": …}` läuft in einer **zweiten Berry-VM** (CANboss'
+`canboss_berry`-Schicht mit `od_*`, plus `fw_*` und Board-I/O) —
+getrennt von der interaktiven NUS-REPL-VM; die Ausgabe wird in
+`berry_port.c` anhand des laufenden Threads dem richtigen Kanal
+zugestellt.
 
 Als `fw`-Backend hängt der Flash-`fwstore` auch am jsonapi (gleiche
 Slots wie fwxfer). Für Uploads über BLE ist der binäre fwxfer-Weg

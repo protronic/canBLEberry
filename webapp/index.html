@@ -116,6 +116,10 @@
     <button id="btnGtwaLine" class="sec" disabled>Senden</button>
     <button id="btnGtwaHelp" class="sec" disabled>help</button>
   </div>
+  <div class="row">
+    <input type="text" id="replLine" size="30" placeholder='Berry, z. B. od_read(16, 0x1017, 0)'>
+    <button id="btnRepl" class="sec" disabled>Berry ausführen</button>
+  </div>
 </div>
 
 <div class="card">
@@ -405,7 +409,7 @@ async function sendToNode(slot) {
 
 /* ---------- jsonapi: gtwa-Konsole + PDO-Monitor ---------- */
 function setJsonUi(on) {
-  for (const id of ['btnGtwaBatch', 'btnGtwaLine', 'btnGtwaHelp',
+  for (const id of ['btnGtwaBatch', 'btnGtwaLine', 'btnGtwaHelp', 'btnRepl',
                     'btnMonAdd', 'btnMonRate', 'btnMonClear']) {
     $(id).disabled = !on;
   }
@@ -496,6 +500,10 @@ $('btnGtwaLine').addEventListener('click', async () => {
 });
 $('btnGtwaHelp').addEventListener('click', () =>
   jsend({ gtwa: 'help' }).catch(e => log(e.message, 'err')));
+$('btnRepl').addEventListener('click', async () => {
+  const s = $('replLine').value.trim();
+  if (s) await jsend({ repl: s }).catch(e => log(e.message, 'err'));
+});
 
 /* ---------- Buttons ---------- */
 $('btnConnect').addEventListener('click', () =>
