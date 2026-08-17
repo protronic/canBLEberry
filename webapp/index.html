@@ -100,6 +100,39 @@
 </div>
 
 <div class="card">
+  <h2>3 · CANopen direkt (gtwa, CiA 309-3)</h2>
+  <div class="row">
+    <textarea id="gtwaBatch" rows="5" spellcheck="false" style="width:100%;font-family:ui-monospace,monospace;font-size:13px">{
+  "gtwa": [
+    "0 preop",
+    "[1] 16 r 0x1017 0 u16",
+    "0 start"
+  ]
+}</textarea>
+  </div>
+  <div class="row">
+    <button id="btnGtwaBatch" disabled>Batch senden</button>
+    <input type="text" id="gtwaLine" size="30" placeholder='z. B. [2] 16 w 0x1017 0 u16 500'>
+    <button id="btnGtwaLine" class="sec" disabled>Senden</button>
+    <button id="btnGtwaHelp" class="sec" disabled>help</button>
+  </div>
+</div>
+
+<div class="card">
+  <h2>4 · PDO-Monitor</h2>
+  <div class="row">
+    <label>COB-ID <input type="text" id="monCob" size="7" value="0x181"></label>
+    <button id="btnMonAdd" class="sec" disabled>Abonnieren</button>
+    <label>Rate (ms) <input type="number" id="monRate" min="0" value="100"></label>
+    <button id="btnMonRate" class="sec" disabled>Setzen</button>
+    <button id="btnMonClear" class="sec" disabled>Alle löschen</button>
+  </div>
+  <table id="monTable"><thead>
+    <tr><th>COB-ID</th><th>Daten</th><th>t (ms)</th><th>Frames</th><th></th></tr>
+  </thead><tbody></tbody></table>
+</div>
+
+<div class="card">
   <h2>Protokoll</h2>
   <div id="log"></div>
 </div>
@@ -112,13 +145,21 @@ const SVC  = '6f572a01-4f9e-4d8c-a9d1-c9f0be6ac000';
 const CTRL = '6f572a02-4f9e-4d8c-a9d1-c9f0be6ac000';
 const DATA = '6f572a03-4f9e-4d8c-a9d1-c9f0be6ac000';
 
+/* UUIDs des jsonapi-Service (src/jsonapi_ble.c) - bewusst getrennt
+ * von der NUS-REPL und vom fwxfer-Service */
+const JSVC = '6f572b01-4f9e-4d8c-a9d1-c9f0be6ac000';
+const JRX  = '6f572b02-4f9e-4d8c-a9d1-c9f0be6ac000';
+const JTX  = '6f572b03-4f9e-4d8c-a9d1-c9f0be6ac000';
+
 const $ = id => document.getElementById(id);
 const enc = new TextEncoder(), dec = new TextDecoder();
 
-let device = null, ctrl = null, data = null;
+let device = null, ctrl = null, data = null, jrx = null;
 let slotCount = 2, slotCap = 261568, ackWin = 4096;
 let lastAck = 0, chunkSize = 244;
 let pendingWaiters = []; /* {match, resolve, reject} fuer Antwort-Notifications */
+let jbuf = '';               /* NDJSON-Zeilenpuffer des jsonapi-Streams */
+const monStats = new Map();  /* cob -> {d, t, n} */
 
 /* ---------- Log ---------- */
 function log(msg, cls) {
@@ -192,7 +233,7 @@ async function cmd(text, matchPrefix, timeoutMs) {
 async function connect() {
   device = await navigator.bluetooth.requestDevice({
     filters: [{ namePrefix: 'canBLEberry' }],
-    optionalServices: [SVC],
+    optionalServices: [SVC, JSVC],
   });
   device.addEventListener('gattserverdisconnected', onDisconnected);
 
@@ -203,6 +244,22 @@ async function connect() {
 
   await ctrl.startNotifications();
   ctrl.addEventListener('characteristicvaluechanged', onNotify);
+
+  /* jsonapi-Service (gtwa/PDO-Monitor); optional, falls die Firmware
+   * ihn (noch) nicht anbietet */
+  try {
+    const jsvc = await gatt.getPrimaryService(JSVC);
+
+    jrx = await jsvc.getCharacteristic(JRX);
+    const jtx = await jsvc.getCharacteristic(JTX);
+
+    await jtx.startNotifications();
+    jtx.addEventListener('characteristicvaluechanged', onJsonNotify);
+    setJsonUi(true);
+    await jsend({ info: true });
+  } catch (e) {
+    log('jsonapi-Service nicht verfügbar (' + e.message + ')', 'err');
+  }
 
   $('state').textContent = 'verbunden: ' + (device.name || '?');
   $('state').className = 'ok';
@@ -217,6 +274,9 @@ async function connect() {
 }
 
 function onDisconnected() {
+  jrx = null;
+  jbuf = '';
+  setJsonUi(false);
   setConnected(false);
   $('state').textContent = 'getrennt';
   $('state').className = 'mut';
@@ -342,6 +402,100 @@ async function sendToNode(slot) {
   $('sendProg').value = 1;
   $('sendStatus').textContent = 'übertragen ✓';
 }
+
+/* ---------- jsonapi: gtwa-Konsole + PDO-Monitor ---------- */
+function setJsonUi(on) {
+  for (const id of ['btnGtwaBatch', 'btnGtwaLine', 'btnGtwaHelp',
+                    'btnMonAdd', 'btnMonRate', 'btnMonClear']) {
+    $(id).disabled = !on;
+  }
+}
+
+async function jsend(obj) {
+  if (!jrx) { log('jsonapi nicht verbunden', 'err'); return; }
+  const line = JSON.stringify(obj);
+  log('→ ' + line, 'mut');
+  const bytes = enc.encode(line + '\n');
+  for (let off = 0; off < bytes.length; off += 240) {
+    const chunk = bytes.subarray(off, off + 240);
+    await jrx.writeValueWithoutResponse(chunk)
+      .catch(() => jrx.writeValue(chunk));
+  }
+}
+
+function handleJson(obj) {
+  if (obj.pdo) {
+    const s = monStats.get(obj.pdo.cob) || { n: 0 };
+    s.d = obj.pdo.d; s.t = obj.pdo.t; s.n++;
+    monStats.set(obj.pdo.cob, s);
+    renderMon();
+    return;
+  }
+  log('← ' + JSON.stringify(obj), obj.err ? 'err' : undefined);
+}
+
+function onJsonNotify(ev) {
+  jbuf += dec.decode(ev.target.value);
+  let i;
+  while ((i = jbuf.indexOf('\n')) >= 0) {
+    const line = jbuf.slice(0, i).trim();
+    jbuf = jbuf.slice(i + 1);
+    if (!line) continue;
+    try { handleJson(JSON.parse(line)); }
+    catch (e) { log('?? ' + line, 'err'); }
+  }
+}
+
+function renderMon() {
+  const tbody = $('monTable').querySelector('tbody');
+  tbody.innerHTML = '';
+  [...monStats.keys()].sort((a, b) => a - b).forEach(cob => {
+    const s = monStats.get(cob);
+    const tr = document.createElement('tr');
+    tr.innerHTML = `<td>0x${cob.toString(16).toUpperCase().padStart(3, '0')} (${cob})</td>` +
+      `<td><code>${s.d ?? '—'}</code></td><td>${s.t ?? '—'}</td><td>${s.n}</td>` +
+      `<td><button class="sec" data-mondel="${cob}">abbestellen</button></td>`;
+    tbody.appendChild(tr);
+  });
+}
+
+$('monTable').addEventListener('click', async ev => {
+  const b = ev.target.closest('button');
+  if (!b || b.dataset.mondel === undefined) return;
+  const cob = +b.dataset.mondel;
+  monStats.delete(cob);
+  renderMon();
+  await jsend({ mon: { del: [cob] } }).catch(e => log(e.message, 'err'));
+});
+$('btnMonAdd').addEventListener('click', async () => {
+  const raw = $('monCob').value.trim();
+  const v = parseInt(raw, raw.toLowerCase().startsWith('0x') ? 16 : 10);
+  if (!v || v < 1 || v > 0x7FF) { log('COB-ID ungültig', 'err'); return; }
+  if (!monStats.has(v)) monStats.set(v, { n: 0 });
+  renderMon();
+  await jsend({ mon: { add: [v] } }).catch(e => log(e.message, 'err'));
+});
+$('btnMonRate').addEventListener('click', () =>
+  jsend({ mon: { rate: +$('monRate').value } }).catch(e => log(e.message, 'err')));
+$('btnMonClear').addEventListener('click', async () => {
+  monStats.clear(); renderMon();
+  await jsend({ mon: { clear: true } }).catch(e => log(e.message, 'err'));
+});
+
+$('btnGtwaBatch').addEventListener('click', async () => {
+  try {
+    const txt = $('gtwaBatch').value.trim();
+    const obj = txt.startsWith('{') ? JSON.parse(txt)
+      : { gtwa: txt.split('\n').map(s => s.trim()).filter(Boolean) };
+    await jsend(obj);
+  } catch (e) { log('Batch: ' + e.message, 'err'); }
+});
+$('btnGtwaLine').addEventListener('click', async () => {
+  const s = $('gtwaLine').value.trim();
+  if (s) await jsend({ gtwa: s }).catch(e => log(e.message, 'err'));
+});
+$('btnGtwaHelp').addEventListener('click', () =>
+  jsend({ gtwa: 'help' }).catch(e => log(e.message, 'err')));
 
 /* ---------- Buttons ---------- */
 $('btnConnect').addEventListener('click', () =>

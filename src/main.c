@@ -15,6 +15,7 @@
 #include "can_node.h"
 #include "fwstore.h"
 #include "fwxfer.h"
+#include "jsonapi_ble.h"
 
 LOG_MODULE_REGISTER(canbleberry, CONFIG_LOG_DEFAULT_LEVEL);
 
@@ -120,6 +121,10 @@ int main(void)
 	if (fwstore_init() != 0) {
 		LOG_WRN("Firmware-Store nicht verfuegbar");
 	}
+
+	/* JSON-Interface (eigener GATT-Service) vor dem CAN-Start
+	 * anmelden, damit GTWA-Senke und PDO-Hook von Anfang an haengen */
+	(void)jsonapi_ble_init();
 
 	/* CAN zuerst: laeuft auch ohne BLE-Verbindung als CANopen-Knoten */
 	(void)can_node_start();

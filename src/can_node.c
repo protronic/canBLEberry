@@ -21,6 +21,9 @@ int can_node_start(void)
 
 	memset(&master_config, 0, sizeof(master_config));
 	canboss_master_INIT_CONFIG(master_config);
+#if ((CO_CONFIG_GTW)&CO_CONFIG_GTW_ASCII) != 0
+	master_config.CNT_GTWA = 1; /* Gateway-ASCII fuer jsonapi ({"gtwa":...}) */
+#endif
 
 	if (cb_co_start(canboss_master, &master_config, backend, "zephyr,canbus",
 			CONFIG_CANBLEBERRY_CAN_BITRATE,

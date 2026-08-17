@@ -85,6 +85,11 @@ target_sources(app PRIVATE
   src/fwxfer.c
   src/fwsend.c
   src/fw_berry.c
+  # JSON-Interface ueber BLE (eigene UUIDs, getrennt von der NUS-REPL)
+  src/jsonapi_ble.c
+  src/fwstore_jsonapi.c
+  ${CBLIB}/jsonapi/jsonapi.c
+  ${CBLIB}/jsonapi/jsonapi_json.c
   # gemeinsame CANopen-Schicht aus CANboss (lib/canopen)
   ${CBLIB}/canopen/can_if.c
   ${CBLIB}/canopen/can_zephyr.c
@@ -109,6 +114,7 @@ target_sources(app PRIVATE
   ${CANOPEN_DIR}/301/CO_TIME.c
   ${CANOPEN_DIR}/301/CO_fifo.c
   ${CANOPEN_DIR}/301/crc16-ccitt.c
+  ${CANOPEN_DIR}/309/CO_gateway_ascii.c
 )
 
 target_include_directories(app PRIVATE
@@ -119,6 +125,7 @@ target_include_directories(app PRIVATE
   ${CBLIB}/canopen
   ${CBLIB}/canopen/port
   ${CBLIB}/berry_od
+  ${CBLIB}/jsonapi
   ${CBLIB}/od/canboss_master
   ${CANOPEN_DIR}
 )

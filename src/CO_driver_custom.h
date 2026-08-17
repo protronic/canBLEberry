@@ -19,6 +19,18 @@
 
 #define CO_CONFIG_SDO_CLI (CO_CONFIG_SDO_CLI_ENABLE | CO_CONFIG_SDO_CLI_SEGMENTED | CO_CONFIG_SDO_CLI_BLOCK)
 
-#define CO_CONFIG_FIFO (CO_CONFIG_FIFO_ENABLE | CO_CONFIG_FIFO_ALT_READ | CO_CONFIG_FIFO_CRC16_CCITT)
+/* Gateway-ASCII (CiA 309-3) fuer das jsonapi-BLE-Interface
+ * ({"gtwa": ...}); braucht NMT-Master fuer "0 preop"/"0 start" und
+ * die ASCII-Funktionen der FIFO. */
+#define CO_CONFIG_NMT (CO_CONFIG_NMT_MASTER | CO_CONFIG_GLOBAL_FLAG_CALLBACK_PRE | CO_CONFIG_GLOBAL_FLAG_TIMERNEXT)
+
+#define CO_CONFIG_GTW                                                                                                  \
+    (CO_CONFIG_GTW_ASCII | CO_CONFIG_GTW_ASCII_SDO | CO_CONFIG_GTW_ASCII_NMT | CO_CONFIG_GTW_ASCII_ERROR_DESC          \
+     | CO_CONFIG_GTW_ASCII_PRINT_HELP)
+#define CO_CONFIG_GTWA_COMM_BUF_SIZE 1000
+
+#define CO_CONFIG_FIFO                                                                                                 \
+    (CO_CONFIG_FIFO_ENABLE | CO_CONFIG_FIFO_ALT_READ | CO_CONFIG_FIFO_CRC16_CCITT | CO_CONFIG_FIFO_ASCII_COMMANDS      \
+     | CO_CONFIG_FIFO_ASCII_DATATYPES)
 
 #endif /* CO_DRIVER_CUSTOM_H_ */

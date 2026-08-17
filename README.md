@@ -86,6 +86,37 @@ fw_erase(0)
 3. In der Slot-Tabelle **→ Node**: Image per SDO-Streaming an den
    Zielknoten (Node-ID/Index/Sub einstellbar, Fortschritt live).
 
+### BLE-Services im Überblick (bewusst getrennte UUIDs)
+
+| Service | UUID(s) | Zweck |
+|---|---|---|
+| **NUS** (REPL) | Nordic `6e400001-b5a3-…` | Berry-REPL für Standard-Terminal-Apps |
+| **fwxfer** | `6f572a01/02/03-4f9e-4d8c-a9d1-c9f0be6ac000` | binärer Firmware-Upload + Steuerkommandos |
+| **jsonapi** | `6f572b01/02/03-4f9e-4d8c-a9d1-c9f0be6ac000` | NDJSON-Interface (CANboss `lib/jsonapi`): `{"gtwa":…}`, `{"mon":…}`, `{"fw":…}` |
+
+Die REPL bleibt auf den Nordic-UUIDs (nRF Toolbox & Co. funktionieren
+unverändert); Webapp-Verkehr läuft über die eigenen Services.
+
+### jsonapi über BLE (gtwa, PDO-Monitor)
+
+Der `jsonapi`-Service (`src/jsonapi_ble.c`) transportiert dasselbe
+NDJSON-Protokoll wie CANboss' `apps/gateway` über USB: RX-Characteristic
+nimmt Requests (Bytestrom, `\n`-getrennt), die TX-Notifications liefern
+Antworten und Events. Damit gehen aus der Webapp direkt
+CiA-309-3-Kommandos und PDO-Monitoring:
+
+```json
+{"gtwa": ["0 preop", "[1] 16 r 0x1017 0 u16", "0 start"]}
+{"mon": {"add": ["0x181"], "rate": 100}}   → {"pdo": {"cob":385,"d":"…","t":…}}
+```
+
+Als `fw`-Backend hängt der Flash-`fwstore` auch am jsonapi (gleiche
+Slots wie fwxfer). Für Uploads über BLE ist der binäre fwxfer-Weg
+effizienter (kein Base64); `fw send`/`prog` funktionieren über beide.
+Hinweis: Das CANopenNode-Gateway, `od_*` in der REPL und `fw_send`
+teilen sich den einen SDO-Client — gleichzeitige SDO-Zugriffe aus REPL
+und Webapp vermeiden.
+
 ### fwxfer-GATT-Protokoll
 
 Service `6f572a01-4f9e-4d8c-a9d1-c9f0be6ac000`,
@@ -145,5 +176,7 @@ Control-Char `…2a02…` (Write + Notify, ASCII), Data-Char `…2a03…`
 - [BLEberry](https://github.com/protronic/BLEberry) — Ursprung von
   REPL/NUS-Terminal (`src/nus_io.c`, `berry_*`, `bb_runtime.c`)
 - [CANboss](https://github.com/protronic/CANboss) — CANopen-Schicht,
-  Berry-OD-Bindings, Master-OD; für canBLEberry erweitert um
-  `cb_co_sdo_write_stream()` und `canboss_berry_register()`
+  Berry-OD-Bindings, Master-OD, `lib/jsonapi` (NDJSON-Protokoll) und
+  `apps/gateway` (dasselbe Interface über USB/WebSerial); für
+  canBLEberry erweitert um `cb_co_sdo_write_stream()`,
+  `canboss_berry_register()` und die GTWA-Anbindung in `co_node`
