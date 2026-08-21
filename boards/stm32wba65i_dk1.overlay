@@ -2,9 +2,15 @@
  *
  * - MCP2518FD (CAN-FD-Controller, hier im Classic-Mode) an SPI1 auf dem
  *   Arduino-Header: SCK=D13, MISO=D12, MOSI=D11, CS=D10, INT=D2.
- *   Passt fuer MikroE MCP2518FD Click auf einem Arduino-UNO-Click-Shield
- *   (dort liegt mikroBUS-INT auf D2) oder einen verdrahteten Breakout.
- *   Click-Boards takten mit 40 MHz; anderen Quarz in osc-freq eintragen.
+ *   Referenz-Hardware: Soldered "CAN Transceiver MCP2518 board"
+ *   (solde.red/333020, Reichelt DEBO CAN MCP2518): 40-MHz-Quarz,
+ *   ATA6561-Transceiver, 120-Ohm-Terminierung ueber Loetjumper JP1.
+ *   Verdrahtung: SCK->SCK, D12->SDO, D11->SDI, D10->SCN(nCS),
+ *   D2->INT (der kombinierte INT, nicht INT0/INT1), GND->GND und
+ *   VCC an die 5-V-Schiene des DK1 - der Transceiver braucht 5 V,
+ *   die SPI-Pegel bleiben dank Onboard-LDO trotzdem 3,3 V.
+ *   MikroE MCP2518FD Click (UNO-Click-Shield) passt genauso; anderen
+ *   Quarz ggf. in osc-freq eintragen.
  *
  * - fwstore: obere 512 KiB des 2-MiB-Flash fuer per BLE hochgeladene
  *   Firmware-Images (Slots, siehe src/fwstore.c). Die MCUboot-Partitionen

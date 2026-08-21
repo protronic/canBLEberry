@@ -24,12 +24,24 @@ CANopen-Netz ── SDO-Block-Download → Bootloader des Zielknotens (0x1F50:1)
 | Rolle | Teil |
 |---|---|
 | MCU/BLE | **STM32WBA65I-DK1** (`stm32wba65i_dk1`) oder Nucleo-WBA65RI (`nucleo_wba65ri`) |
-| CAN-Controller | **MCP2518FD** an SPI, z. B. MikroE *MCP2518FD Click* (40-MHz-Quarz) auf einem Arduino-UNO-Click-Shield, oder Breakout verdrahtet |
+| CAN-Controller | **MCP2518FD** an SPI — Referenz: **Soldered „CAN Transceiver MCP2518 board"** ([solde.red/333020](https://soldered.com/products/can-transceiver-mcp2518-board), Reichelt *DEBO CAN MCP2518*); alternativ MikroE MCP2518FD Click o. ä. |
 
-Pinbelegung (beide Boards, Arduino-Header): `D13` SCK · `D12` MISO ·
-`D11` MOSI · `D10` CS · `D2` INT. 3,3-V-Versorgung; CAN-Bus wie üblich
-mit 2×120 Ω terminieren. Anderen Quarz als 40 MHz im Overlay unter
-`osc-freq` eintragen.
+### Verdrahtung DK1 ↔ Soldered-Modul
+
+| DK1 Arduino-Header | Soldered-Board | Anmerkung |
+|---|---|---|
+| `D13` (SCK) | `SCK` | |
+| `D12` (MISO) | `SDO` | Slave-Out → Master-In |
+| `D11` (MOSI) | `SDI` | |
+| `D10` (CS) | `SCN` | Chip-Select (nCS) |
+| `D2` | `INT` | der **kombinierte** INT, nicht INT0/INT1 |
+| `5V` | `VCC` | **5 V zwingend**: der ATA6561-Transceiver hängt direkt an VCC; der Onboard-LDO macht daraus 3,3 V für den MCP2518FD → SPI-Pegel sind trotzdem 3,3 V, kein Levelshifter nötig |
+| `GND` | `GND` | |
+| — | `CANH`/`CANL` | Schraubklemme zum Bus; Lötjumper **JP1** schließen, wenn das Modul ein Busende ist (120 Ω) |
+
+Quarz des Moduls: 40 MHz (passt zum Overlay-Default `osc-freq`);
+CLKO/INT0/INT1 bleiben frei. Anderen Quarz im Overlay unter `osc-freq`
+eintragen.
 
 Das On-Chip-CAN wäre beim STM32WBA nicht vorhanden — genau deshalb der
 SPI-Controller. Für das PIC32-BZ6-Curiosity-Board (BLE + mikroBUS,
