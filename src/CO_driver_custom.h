@@ -29,6 +29,11 @@
      | CO_CONFIG_GTW_ASCII_PRINT_HELP)
 #define CO_CONFIG_GTWA_COMM_BUF_SIZE 1000
 
+/* CO_gateway_ascii.c nutzt das Makro ohne eigenen Default (nur unter
+ * CO_DOXYGEN definiert) - ohne diese Zeile bricht der Build ab, sobald
+ * GTW_ASCII_SDO und SDO_CLI_BLOCK zusammen an sind. */
+#define CO_CONFIG_GTW_BLOCK_DL_LOOP 3
+
 #define CO_CONFIG_FIFO                                                                                                 \
     (CO_CONFIG_FIFO_ENABLE | CO_CONFIG_FIFO_ALT_READ | CO_CONFIG_FIFO_CRC16_CCITT | CO_CONFIG_FIFO_ASCII_COMMANDS      \
      | CO_CONFIG_FIFO_ASCII_DATATYPES)

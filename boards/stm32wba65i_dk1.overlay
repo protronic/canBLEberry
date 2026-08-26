@@ -16,12 +16,50 @@
  *   Firmware-Images (Slots, siehe src/fwstore.c). Die MCUboot-Partitionen
  *   des Board-DTS entfallen - die App laeuft ohne Bootloader ab 0x0 und
  *   darf bis 0x180000 wachsen.
+ *
+ * - Radio-Takt / IRQs wie BLEberry auf Zephyr 4.4.2: Board-Default ist
+ *   HSE/2 @ 16 MHz und ahb5/2 — zu langsam fuer den BLE-Link-Layer.
  */
 
 / {
 	chosen {
 		zephyr,canbus = &mcp2518fd;
+		zephyr,code-partition = &slot0_partition;
 	};
+
+	aliases {
+		die-temp0 = &die_temp;
+	};
+};
+
+&clk_hse {
+	status = "okay";
+	/delete-property/ hse-div2;
+	/delete-property/ hse-trimming;
+};
+
+&rcc {
+	clocks = <&clk_hse>;
+	clock-frequency = <DT_FREQ_M(32)>; /* minimum for radio events */
+	ahb-prescaler = <1>;
+	ahb5-prescaler = <1>;
+	apb1-prescaler = <1>;
+	apb2-prescaler = <2>;
+	apb7-prescaler = <1>;
+};
+
+&die_temp {
+	status = "okay";
+};
+
+/*
+ * Radio IRQ (66) + SW-low (HASH=61) so NUM_IRQS is large enough
+ * (Zephyr 4.4 does not yet declare these on WBA65).
+ */
+&bt_hci_wba {
+	interrupt-parent = <&nvic>;
+	interrupts = <66 0>, <61 0>;
+	interrupt-names = "radio", "radio-sw-low";
 };
 
 &spi1 {
@@ -50,6 +88,11 @@
 		#size-cells = <1>;
 
 		/* 0x000000..0x180000: Applikation (kein Bootloader) */
+		slot0_partition: partition@0 {
+			label = "image-0";
+			reg = <0x00000000 0x00180000>;
+		};
+
 		fwstore_partition: partition@180000 {
 			label = "fwstore";
 			reg = <0x00180000 0x00080000>;

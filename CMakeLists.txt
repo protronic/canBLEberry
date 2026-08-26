@@ -91,6 +91,7 @@ target_sources(app PRIVATE
   src/repl_jsonapi.c
   ${CBLIB}/jsonapi/jsonapi.c
   ${CBLIB}/jsonapi/jsonapi_json.c
+  ${CBLIB}/jsonapi/jsonapi_slcan.c
   # gemeinsame CANopen-Schicht aus CANboss (lib/canopen)
   ${CBLIB}/canopen/can_if.c
   ${CBLIB}/canopen/can_zephyr.c

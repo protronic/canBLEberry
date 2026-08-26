@@ -11,6 +11,7 @@
 / {
 	chosen {
 		zephyr,canbus = &mcp2518fd;
+		zephyr,code-partition = &slot0_partition;
 	};
 };
 
@@ -40,6 +41,11 @@
 		#size-cells = <1>;
 
 		/* 0x000000..0x180000: Applikation (kein Bootloader) */
+		slot0_partition: partition@0 {
+			label = "image-0";
+			reg = <0x00000000 0x00180000>;
+		};
+
 		fwstore_partition: partition@180000 {
 			label = "fwstore";
 			reg = <0x00180000 0x00080000>;
