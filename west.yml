@@ -23,11 +23,11 @@
 manifest:
   remotes:
     - name: zephyrproject-rtos
-      url-base: https://github.com/zephyrproject-rtos
+      url-base: git@github.com:zephyrproject-rtos
     - name: berry-lang
-      url-base: https://github.com/berry-lang
+      url-base: git@github.com:berry-lang
     - name: protronic
-      url-base: https://github.com/protronic
+      url-base: git@github.com:protronic
 
   projects:
     - name: zephyr

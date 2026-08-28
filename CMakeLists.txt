@@ -48,7 +48,13 @@ get_filename_component(WEST_TOPDIR "${WEST_TOPDIR}" ABSOLUTE)
 
 set(BERRY_DIR "${WEST_TOPDIR}/modules/lib/berry" CACHE PATH
     "Pfad zum Berry-Quellbaum" FORCE)
-set(CANBOSS_DIR "${WEST_TOPDIR}/canboss" CACHE PATH
+# Combined workspace: CANboss/; canBLEberry-solo west.yml: canboss/
+if(EXISTS "${WEST_TOPDIR}/CANboss/lib")
+  set(_CANBOSS_DIR "${WEST_TOPDIR}/CANboss")
+else()
+  set(_CANBOSS_DIR "${WEST_TOPDIR}/canboss")
+endif()
+set(CANBOSS_DIR "${_CANBOSS_DIR}" CACHE PATH
     "Pfad zum CANboss-Monorepo" FORCE)
 set(CANOPEN_DIR ${CANBOSS_DIR}/modules/CANopenNode)
 
