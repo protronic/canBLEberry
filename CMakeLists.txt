@@ -17,10 +17,17 @@ if(EXISTS "${_WS_TOP}/zephyr/share/zephyr-package/cmake/ZephyrConfig.cmake")
   set(ENV{ZEPHYR_BASE} "${_WS_TOP}/zephyr")
   set(ZEPHYR_BASE "${_WS_TOP}/zephyr" CACHE PATH "Zephyr base" FORCE)
 endif()
-if(NOT DEFINED ENV{ZEPHYR_SDK_INSTALL_DIR} AND
-   EXISTS "$ENV{HOME}/.zephyr_ide/toolchains/zephyr-sdk-1.0.1")
-  set(ENV{ZEPHYR_SDK_INSTALL_DIR}
+if(NOT DEFINED ENV{ZEPHYR_SDK_INSTALL_DIR})
+  foreach(_sdk
+      "${_WS_TOP}/.zephyr_ide/toolchains/zephyr-sdk-1.0.1"
+      "${_WS_TOP}/../.zephyr_ide/toolchains/zephyr-sdk-1.0.1"
       "$ENV{HOME}/.zephyr_ide/toolchains/zephyr-sdk-1.0.1")
+    get_filename_component(_sdk "${_sdk}" ABSOLUTE)
+    if(EXISTS "${_sdk}/sdk_version")
+      set(ENV{ZEPHYR_SDK_INSTALL_DIR} "${_sdk}")
+      break()
+    endif()
+  endforeach()
 endif()
 
 find_package(Zephyr REQUIRED HINTS ${ZEPHYR_BASE})
