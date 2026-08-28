@@ -7,19 +7,49 @@
 #   west build -b nucleo_wba65ri canbleberry
 
 cmake_minimum_required(VERSION 3.20.0)
-find_package(Zephyr REQUIRED HINTS $ENV{ZEPHYR_BASE})
-project(canbleberry LANGUAGES C)
 
-if(NOT DEFINED WEST_TOPDIR)
-  get_filename_component(WEST_TOPDIR ${ZEPHYR_BASE}/.. ABSOLUTE)
+# App liegt unter <west-topdir>/canbleberry. ZEPHYR_BASE aus der IDE ist
+# oft relativ (ohne fuehrendes /) — CMake macht daraus
+# <cwd>/<workspace>/<workspace>/zephyr, findet zephyr_default nicht und
+# nimmt den Host-gcc. Deshalb vor find_package absolut setzen.
+get_filename_component(_WS_TOP "${CMAKE_CURRENT_SOURCE_DIR}/.." ABSOLUTE)
+if(EXISTS "${_WS_TOP}/zephyr/share/zephyr-package/cmake/ZephyrConfig.cmake")
+  set(ENV{ZEPHYR_BASE} "${_WS_TOP}/zephyr")
+  set(ZEPHYR_BASE "${_WS_TOP}/zephyr" CACHE PATH "Zephyr base" FORCE)
 endif()
+if(NOT DEFINED ENV{ZEPHYR_SDK_INSTALL_DIR} AND
+   EXISTS "$ENV{HOME}/.zephyr_ide/toolchains/zephyr-sdk-1.0.1")
+  set(ENV{ZEPHYR_SDK_INSTALL_DIR}
+      "$ENV{HOME}/.zephyr_ide/toolchains/zephyr-sdk-1.0.1")
+endif()
+
+find_package(Zephyr REQUIRED HINTS ${ZEPHYR_BASE})
+
+# Stock WBA6-DK/Nucleo-WBA65 board.cmake kennt nur CubeProgrammer + OpenOCD.
+# pyOCD hier nachziehen und runners.yaml neu schreiben (vor project(), damit
+# PROJECT_BINARY_DIR noch das Zephyr-Builddir ist).
+get_property(_runners GLOBAL PROPERTY ZEPHYR_RUNNERS)
+if("${BOARD}" MATCHES "wba65" AND NOT "pyocd" IN_LIST _runners)
+  board_runner_args(pyocd "--target=stm32wba65rivx")
+  include(${ZEPHYR_BASE}/boards/common/pyocd.board.cmake)
+  set_property(TARGET runners_yaml_props_target PROPERTY yaml_contents "")
+  get_property(_runners GLOBAL PROPERTY ZEPHYR_RUNNERS)
+  create_runners_yaml(${_runners})
+endif()
+
+project(canbleberry LANGUAGES C)
 
 # --- west-Projekte auffinden (siehe west.yml) ---------------------------------
 
-set(BERRY_DIR ${WEST_TOPDIR}/modules/lib/berry CACHE PATH
-    "Pfad zum Berry-Quellbaum")
-set(CANBOSS_DIR ${WEST_TOPDIR}/canboss CACHE PATH
-    "Pfad zum CANboss-Monorepo")
+if(NOT DEFINED WEST_TOPDIR OR NOT EXISTS "${WEST_TOPDIR}/modules/lib/berry/src/berry.h")
+  set(WEST_TOPDIR "${_WS_TOP}")
+endif()
+get_filename_component(WEST_TOPDIR "${WEST_TOPDIR}" ABSOLUTE)
+
+set(BERRY_DIR "${WEST_TOPDIR}/modules/lib/berry" CACHE PATH
+    "Pfad zum Berry-Quellbaum" FORCE)
+set(CANBOSS_DIR "${WEST_TOPDIR}/canboss" CACHE PATH
+    "Pfad zum CANboss-Monorepo" FORCE)
 set(CANOPEN_DIR ${CANBOSS_DIR}/modules/CANopenNode)
 
 if(NOT EXISTS ${BERRY_DIR}/src/berry.h)
